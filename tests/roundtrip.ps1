@@ -33,66 +33,68 @@ public static class Strings
     Run 0 @('build', $fixture, '-c', 'Release', '-o', (Join-Path $dir 'build'))
     Run 0 @('build', (Join-Path $repo 'EditDllString.csproj'), '-c', 'Release', '--no-restore')
     $tool = Join-Path $repo 'bin/Release/net8.0/EditDllString.dll'
-    $config = Join-Path $dir 'config.ini'
-    $csv = Join-Path $dir 'strings.csv'
+    $csv = Join-Path $dir 'strings with spaces.csv'
     $output = Join-Path $dir 'translated.dll'
     $source = Join-Path $dir 'build/Fixture.dll'
     $original = (Get-FileHash $source).Hash
-    function Config($Target, $Csv, $Output) {
-        Set-Content $config @('[Paths]', "TARGET_DLL = $Target", "CSV_FILE = $Csv", "EDITED_DLL = $Output")
+    $files = @('--input', $source, '--csv', $csv)
+    $import = @($tool, '-i') + $files + @('--output', $output)
+    $check = @($tool, '-i', '--check') + $files
+    Run 2 @($tool, '-e')
+    Run 2 @($tool, '-e', '--input', '--csv', $csv)
+    Run 2 (@($tool, '-e') + $files + @('--input', $source))
+    Run 2 (@($tool, '-i') + $files)
+    Run 2 (@($tool, '-e') + $files + @('--output', $output))
+    Run 2 ($check + @('--output', $output))
+    Run 2 @($tool, '-e', '--config', 'config.ini')
+    Push-Location -LiteralPath $dir
+    try {
+        Run 0 @($tool, '-e', '--input', 'build/Fixture.dll', '--csv', 'strings with spaces.csv', '--assembly-dir', 'build')
     }
-    Config 'build/Fixture.dll' 'strings.csv' 'translated.dll'
-    Run 0 @($tool, '-e', '--config', $config)
+    finally { Pop-Location }
     $rows = @(Import-Csv $csv)
     Check ($rows.Count -eq 6) 'Nested string missing.'
     Check (@($rows.Location | Sort-Object -Unique).Count -eq 6) 'Locations not unique.'
     Check ($rows[-1].Text -ceq "first, `"quoted`"`nsecond") 'Quoted multiline string not preserved.'
-    Run 0 @($tool, '-i', '--config', $config)
+    Run 0 $import
     Check (!(Test-Path $output)) 'No-op import wrote a DLL.'
-    Config 'build/Fixture.dll' 'han.csv' 'unused.dll'
-    Run 0 @($tool, '-e', '--han-only', '--config', $config)
+    Run 0 @($tool, '-e', '--han-only', '--input', $source, '--csv', (Join-Path $dir 'han.csv'))
     $han = @(Import-Csv (Join-Path $dir 'han.csv'))
     Check ($han.Count -eq 1 -and $han[0].MethodName -eq 'Han') 'Han-only export missed a supplementary character or kept Latin text.'
     Check ($han[0].Location -ceq ($rows | Where-Object MethodName -eq 'Han').Location) 'Filtered export changed the instruction location.'
-    Config 'build/Fixture.dll' 'strings.csv' 'translated.dll'
     $translations = @('하나', '둘', '첫 번째', '두 번째', '한자', "쉼표, `"인용`"`n改行")
     for ($i = 0; $i -lt $rows.Count; $i++) { $rows[$i].NewText = $translations[$i] }
     [array]::Reverse($rows)
     $rows | Export-Csv $csv -NoTypeInformation -Encoding utf8
-    Set-Content $config @('[Paths]', 'TARGET_DLL = build/Fixture.dll', 'CSV_FILE = strings.csv')
-    Run 0 @($tool, '-i', '--check', '--config', $config)
+    Run 0 $check
     Check (!(Test-Path $output)) 'Dry run wrote an output DLL.'
-    Run 2 @($tool, '-e', '--check', '--config', $config)
-    Config 'build/Fixture.dll' 'strings.csv' 'translated.dll'
-    Run 0 @($tool, '-i', '--config', $config)
+    Run 2 (@($tool, '-e', '--check') + $files)
+    Run 0 $import
     Check ((Get-FileHash $source).Hash -eq $original) 'Original DLL was modified.'
     $hash = (Get-FileHash $output).Hash
-    Config 'translated.dll' 'verified.csv' 'unused.dll'
-    Run 0 @($tool, '--export', '--config', $config)
+    Run 0 @($tool, '--export', '--input', $output, '--csv', (Join-Path $dir 'verified.csv'))
     $actual = @{}
     Import-Csv (Join-Path $dir 'verified.csv') | ForEach-Object { $actual[$_.Location] = $_.Text }
     foreach ($row in $rows) {
         Check ($actual[$row.Location] -ceq $row.NewText) "Wrong translation at $($row.Location)."
     }
-    Config 'build/Fixture.dll' 'strings.csv' 'translated.dll'
     $rows[0].Text = 'stale'
     $rows | Export-Csv $csv -NoTypeInformation -Encoding utf8
-    Run 1 @($tool, '-i', '--config', $config)
-    Run 1 @($tool, '-i', '--check', '--config', $config)
+    Run 1 $import
+    Run 1 $check
     Check ((Get-FileHash $output).Hash -eq $hash) 'Invalid import changed output.'
     Set-Content $csv @('ClassName,MethodName,Text,NewText,Location', 'Strings,One,Repeat,"unterminated')
-    Run 1 @($tool, '-i', '--config', $config)
+    Run 1 $import
     Check ((Get-FileHash $output).Hash -eq $hash) 'Malformed CSV changed output.'
     $legacy = [pscustomobject]@{ClassName='Strings'; MethodName='One'; Text='Repeat'; NewText='ambiguous'}
     $legacy | Export-Csv $csv -NoTypeInformation -Encoding utf8
-    Run 1 @($tool, '-i', '--config', $config)
+    Run 1 $import
     $legacy.ClassName = 'Nested'
     $legacy.MethodName = 'Quote'
     $legacy.Text = "first, `"quoted`"`nsecond"
     $legacy | Export-Csv $csv -NoTypeInformation -Encoding utf8
-    Run 0 @($tool, '-i', '--config', $config)
-    Config 'build/Fixture.dll' 'strings.csv' 'build/Fixture.dll'
-    Run 1 @($tool, '-i', '--config', $config)
+    Run 0 $import
+    Run 1 (@($tool, '-i') + $files + @('--output', $source))
     Check ((Get-FileHash $source).Hash -eq $original) 'Unsafe path changed the original DLL.'
     Write-Output 'EditDllString round-trip checks passed.'
 }

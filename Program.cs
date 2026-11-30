@@ -2,7 +2,6 @@ using System.Reflection;
 using System.Globalization;
 using System.Text;
 using CsvHelper;
-using IniParser;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -154,12 +153,13 @@ internal static class Program
     {
         const string usage = """
             Usage:
-              EditDllString -e [--config <config.ini>] [--han-only]
-              EditDllString -i [--config <config.ini>] [--check]
+              EditDllString -e --input <dll> --csv <file> [--han-only]
+              EditDllString -i --input <dll> --csv <file> (--output <dll> | --check)
               EditDllString --version
 
               --han-only  Export only strings containing Chinese characters or kanji.
               --check     Validate the CSV against the DLL without saving a file.
+              --assembly-dir <dir>  Add a dependency search directory.
             """;
         if (args is ["-h" or "--help"])
         {
@@ -173,8 +173,10 @@ internal static class Program
             Console.WriteLine(version);
             return 0;
         }
-        int InvalidArguments()
+        int InvalidArguments(string? error = null)
         {
+            if (error is not null)
+                Console.Error.WriteLine(error);
             Console.Error.WriteLine(usage);
             return 2;
         }
@@ -183,16 +185,19 @@ internal static class Program
         var export = mode is "-e" or "-export" or "--export";
         if (!export && mode is not ("-i" or "-import" or "--import"))
             return InvalidArguments();
-        string? configArgument = null;
+        var paths = new Dictionary<string, string>(StringComparer.Ordinal);
         var hanOnly = false;
         var check = false;
         for (var i = 1; i < args.Length; i++)
         {
             switch (args[i])
             {
-                case "--config" when configArgument is null && i + 1 < args.Length &&
-                                     !string.IsNullOrWhiteSpace(args[i + 1]) && !args[i + 1].StartsWith("--", StringComparison.Ordinal):
-                    configArgument = args[++i];
+                case "--input" or "--csv" or "--output" or "--assembly-dir":
+                    var option = args[i];
+                    if (++i >= args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal))
+                        return InvalidArguments($"Missing value for {option}.");
+                    if (!paths.TryAdd(option, args[i]))
+                        return InvalidArguments($"Duplicate option: {option}.");
                     break;
                 case "--han-only" when export && !hanOnly:
                     hanOnly = true;
@@ -205,37 +210,28 @@ internal static class Program
             }
         }
 
+        if (!paths.ContainsKey("--input") || !paths.ContainsKey("--csv"))
+            return InvalidArguments("--input and --csv are required.");
+        var wantsOutput = !export && !check;
+        if (paths.ContainsKey("--output") != wantsOutput)
+            return InvalidArguments(wantsOutput ? "--output is required for import." : "--output is only valid when importing without --check.");
+
         try
         {
-            var config = Path.GetFullPath(configArgument ?? Path.Combine(AppContext.BaseDirectory, "config.ini"));
-            var configDirectory = Path.GetDirectoryName(config)!;
-            var paths = new FileIniDataParser().ReadFile(config)["Paths"];
-            string? ConfigPath(string key, bool optional = false)
-            {
-                var value = paths?[key];
-                if (!string.IsNullOrWhiteSpace(value))
-                    return Path.GetFullPath(value, configDirectory);
-                if (optional)
-                    return null;
-                throw new InvalidDataException($"Missing [Paths] {key} in {config}");
-            }
-
-            var target = ConfigPath("TARGET_DLL")!;
-            var csv = ConfigPath("CSV_FILE")!;
+            var target = Path.GetFullPath(paths["--input"]);
+            var csv = Path.GetFullPath(paths["--csv"]);
+            var output = wantsOutput ? Path.GetFullPath(paths["--output"]) : null;
             Distinct(target, csv);
-            Distinct(config, csv);
-            var output = export || check ? null : ConfigPath("EDITED_DLL");
             if (output is not null)
             {
                 Distinct(target, output);
                 Distinct(csv, output);
-                Distinct(config, output);
             }
 
             using var resolver = new DefaultAssemblyResolver();
             resolver.AddSearchDirectory(Path.GetDirectoryName(target)!);
-            if (ConfigPath("ASSEMBLY_DIR", optional: true) is { } assemblyDirectory)
-                resolver.AddSearchDirectory(assemblyDirectory);
+            if (paths.TryGetValue("--assembly-dir", out var assemblyDirectory))
+                resolver.AddSearchDirectory(Path.GetFullPath(assemblyDirectory));
             using var assembly = AssemblyDefinition.ReadAssembly(target,
                 new ReaderParameters { AssemblyResolver = resolver });
 
