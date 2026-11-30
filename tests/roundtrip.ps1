@@ -26,6 +26,15 @@ public static class Strings
     public static class Nested
     {
         public static string Han() => "A\U00020000";
+        public static string Hiragana() => "\u3042";
+        public static string Katakana() => "\u30AB";
+        public static string HalfwidthKana() => "\uFF76";
+        public static string SupplementaryKana() => "\U0001B132";
+        public static string Hangul() => "\uD55C\uAE00";
+        public static string Jamo() => "\u1112\u1161\u11AB";
+        public static string CompatibilityJamo() => "\u3131";
+        public static string HalfwidthHangul() => "\uFFA1";
+        public static string Marks() => "\u30FC\u30FB";
         public static string Quote() => "first, \"quoted\"\nsecond";
     }
 }
@@ -53,17 +62,34 @@ public static class Strings
     }
     finally { Pop-Location }
     $rows = @(Import-Csv $csv)
-    Check ($rows.Count -eq 6) 'Nested string missing.'
-    Check (@($rows.Location | Sort-Object -Unique).Count -eq 6) 'Locations not unique.'
+    Check ($rows.Count -eq 15) 'Nested string missing.'
+    Check (@($rows.Location | Sort-Object -Unique).Count -eq 15) 'Locations not unique.'
     Check ($rows[-1].Text -ceq "first, `"quoted`"`nsecond") 'Quoted multiline string not preserved.'
     Run 0 $import
     Check (!(Test-Path $output)) 'No-op import wrote a DLL.'
-    Run 0 @($tool, '-e', '--han-only', '--input', $source, '--csv', (Join-Path $dir 'han.csv'))
+    Run 0 @($tool, '-e', '--chinese', '--input', $source, '--csv', (Join-Path $dir 'han.csv'))
     $han = @(Import-Csv (Join-Path $dir 'han.csv'))
     Check ($han.Count -eq 1 -and $han[0].MethodName -eq 'Han') 'Han-only export missed a supplementary character or kept Latin text.'
     Check ($han[0].Location -ceq ($rows | Where-Object MethodName -eq 'Han').Location) 'Filtered export changed the instruction location.'
+    function Test-Filter($Flag, $ExpectedMethods) {
+        $filteredCsv = Join-Path $dir "$Flag.csv"
+        Run 0 @($tool, '-e', $Flag, '--input', $source, '--csv', $filteredCsv)
+        $filtered = @(Import-Csv $filteredCsv)
+        $actual = ($filtered.MethodName | Sort-Object) -join ','
+        $expected = ($ExpectedMethods | Sort-Object) -join ','
+        Check ($actual -ceq $expected) "$Flag matched [$actual] instead of [$expected]."
+        foreach ($row in $filtered) {
+            Check ($row.Location -ceq ($rows | Where-Object MethodName -ceq $row.MethodName).Location) "$Flag changed an instruction location."
+        }
+    }
+    Test-Filter '--chinese' @('Han')
+    Test-Filter '--japanese' @('Han', 'Hiragana', 'Katakana', 'HalfwidthKana', 'SupplementaryKana')
+    Test-Filter '--korean' @('Hangul', 'Jamo', 'CompatibilityJamo', 'HalfwidthHangul')
+    Run 2 (@($tool, '-e', '--han-only') + $files)
+    Run 2 (@($tool, '-e', '--japanese', '--korean') + $files)
+    Run 2 ($check + @('--chinese'))
     $translations = @('하나', '둘', '첫 번째', '두 번째', '한자', "쉼표, `"인용`"`n改行")
-    for ($i = 0; $i -lt $rows.Count; $i++) { $rows[$i].NewText = $translations[$i] }
+    for ($i = 0; $i -lt $rows.Count; $i++) { $rows[$i].NewText = $translations[$i % $translations.Count] + " $i" }
     [array]::Reverse($rows)
     $rows | Export-Csv $csv -NoTypeInformation -Encoding utf8
     Run 0 $check

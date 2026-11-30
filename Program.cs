@@ -57,19 +57,46 @@ internal static class Program
         }
     }
 
-    private static bool ContainsHan(string text)
+    private enum TextFilter { All, Han, Japanese, Korean }
+
+    private static bool IsHan(int value) => value is >= 0x3400 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF
+        or >= 0xF900 and <= 0xFAFF or >= 0x20000 and <= 0x2EE5F
+        or >= 0x2F800 and <= 0x2FA1F or >= 0x30000 and <= 0x3347F;
+
+    // Kana and Hangul letter ranges from Unicode 17 Scripts.txt. Shared punctuation is not evidence of a script.
+    private static bool IsKana(int value) => value is >= 0x3041 and <= 0x3096 or >= 0x309D and <= 0x309F
+        or >= 0x30A1 and <= 0x30FA or >= 0x30FD and <= 0x30FF or >= 0x31F0 and <= 0x31FF
+        or >= 0xFF66 and <= 0xFF6F or >= 0xFF71 and <= 0xFF9D
+        or >= 0x1AFF0 and <= 0x1AFF3 or >= 0x1AFF5 and <= 0x1AFFB or >= 0x1AFFD and <= 0x1AFFE
+        or >= 0x1B000 and <= 0x1B122 or 0x1B132 or >= 0x1B150 and <= 0x1B152
+        or 0x1B155 or >= 0x1B164 and <= 0x1B167;
+
+    private static bool IsHangul(int value) => value is >= 0x1100 and <= 0x11FF or >= 0x3131 and <= 0x318E
+        or >= 0xA960 and <= 0xA97C or >= 0xAC00 and <= 0xD7A3
+        or >= 0xD7B0 and <= 0xD7C6 or >= 0xD7CB and <= 0xD7FB
+        or >= 0xFFA1 and <= 0xFFBE or >= 0xFFC2 and <= 0xFFC7 or >= 0xFFCA and <= 0xFFCF
+        or >= 0xFFD2 and <= 0xFFD7 or >= 0xFFDA and <= 0xFFDC;
+
+    private static bool MatchesFilter(string text, TextFilter filter)
     {
+        if (filter == TextFilter.All)
+            return true;
         foreach (var rune in text.EnumerateRunes())
         {
-            if (rune.Value is >= 0x3400 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF
-                or >= 0xF900 and <= 0xFAFF or >= 0x20000 and <= 0x2EE5F
-                or >= 0x2F800 and <= 0x2FA1F or >= 0x30000 and <= 0x3347F)
+            var matches = filter switch
+            {
+                TextFilter.Han => IsHan(rune.Value),
+                TextFilter.Japanese => IsHan(rune.Value) || IsKana(rune.Value),
+                TextFilter.Korean => IsHangul(rune.Value),
+                _ => false
+            };
+            if (matches)
                 return true;
         }
         return false;
     }
 
-    private static void Export(ModuleDefinition module, string path, bool hanOnly)
+    private static void Export(ModuleDefinition module, string path, TextFilter filter)
     {
         var count = 0;
         WriteSafely(path, temporary =>
@@ -81,7 +108,7 @@ internal static class Program
             csv.EndRecord();
             foreach (var literal in GetLiterals(module))
             {
-                if (hanOnly && !ContainsHan(literal.Text))
+                if (!MatchesFilter(literal.Text, filter))
                     continue;
                 csv.WriteField(literal.ClassName);
                 csv.WriteField(literal.MethodName);
@@ -153,11 +180,13 @@ internal static class Program
     {
         const string usage = """
             Usage:
-              EditDllString -e --input <dll> --csv <file> [--han-only]
+              EditDllString -e --input <dll> --csv <file> [--chinese | --japanese | --korean]
               EditDllString -i --input <dll> --csv <file> (--output <dll> | --check)
               EditDllString --version
 
-              --han-only  Export only strings containing Chinese characters or kanji.
+              --chinese   Export strings containing Han ideographs.
+              --japanese  Export strings containing kana or Han ideographs.
+              --korean    Export strings containing Hangul syllables or jamo.
               --check     Validate the CSV against the DLL without saving a file.
               --assembly-dir <dir>  Add a dependency search directory.
             """;
@@ -186,7 +215,7 @@ internal static class Program
         if (!export && mode is not ("-i" or "-import" or "--import"))
             return InvalidArguments();
         var paths = new Dictionary<string, string>(StringComparer.Ordinal);
-        var hanOnly = false;
+        var filter = TextFilter.All;
         var check = false;
         for (var i = 1; i < args.Length; i++)
         {
@@ -199,8 +228,15 @@ internal static class Program
                     if (!paths.TryAdd(option, args[i]))
                         return InvalidArguments($"Duplicate option: {option}.");
                     break;
-                case "--han-only" when export && !hanOnly:
-                    hanOnly = true;
+                case "--chinese" or "--japanese" or "--korean":
+                    if (!export || filter != TextFilter.All)
+                        return InvalidArguments("Choose at most one script filter, and use it only for export.");
+                    filter = args[i] switch
+                    {
+                        "--chinese" => TextFilter.Han,
+                        "--japanese" => TextFilter.Japanese,
+                        _ => TextFilter.Korean
+                    };
                     break;
                 case "--check" when !export && !check:
                     check = true;
@@ -237,7 +273,7 @@ internal static class Program
 
             if (export)
             {
-                Export(assembly.MainModule, csv, hanOnly);
+                Export(assembly.MainModule, csv, filter);
             }
             else
             {

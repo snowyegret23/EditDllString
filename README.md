@@ -12,11 +12,17 @@ Download and extract the [Windows x64 ZIP](https://github.com/snowyegret23/EditD
 
 After export, fill in `NewText` and save as UTF-8 CSV. A blank translation keeps the original. Do not edit `Text` or `Location`. The check command validates your CSV without writing a DLL. Back up the game DLL before replacing it with the translated copy.
 
-- `--han-only` limits export to strings containing Han characters, including Japanese kanji.
+Choose at most one export filter:
+- `--chinese`: strings containing Han ideographs (including kanji).
+- `--japanese`: strings containing hiragana, katakana (including halfwidth), or Han ideographs. Han-only Chinese text also matches.
+- `--korean`: strings containing Hangul syllables or jamo. Hanja-only strings do not match.
+
 - `--assembly-dir` adds a folder to search for assembly dependencies.
 - Relative paths are interpreted from your current directory. Quote paths with spaces.
 - Version 2 replaces `config.ini` with command-line paths. Existing CSVs can still be imported if each translated row identifies exactly one string.
 - Import does not rewrite strong-named, mixed-mode, or multi-module assemblies.
+
+In v3, use `--chinese` in place of `--han-only` in existing export scripts.
 
 ## Development
 
