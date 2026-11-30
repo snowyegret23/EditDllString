@@ -14,7 +14,7 @@ try {
 
     $exe = Join-Path $stage 'EditDllString.exe'
     $zip = Join-Path $output "EditDllString-v$Version-win-x64.zip"
-    $files = @($exe) + @('config.example.ini', 'README.md', 'LICENSE' | ForEach-Object { Join-Path $repo $_ })
+    $files = @($exe) + @('README.md', 'LICENSE' | ForEach-Object { Join-Path $repo $_ })
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
     $smoke = Join-Path $stage 'smoke'
     Expand-Archive -LiteralPath $zip -DestinationPath $smoke
