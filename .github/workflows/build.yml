@@ -4,6 +4,12 @@ on:
     branches: [main]
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump_sha:
+        description: Commit that increased the currently unpublished version
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -24,16 +30,27 @@ jobs:
       - run: dotnet restore
       - run: ./tests/roundtrip.ps1
       - id: bump
-        if: github.event_name == 'push'
+        if: github.ref == 'refs/heads/main'
         env:
           BEFORE: ${{ github.event.before }}
+          BUMP_SHA: ${{ inputs.bump_sha }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          $version = ./scripts/Get-ReleaseVersion.ps1 -Before $env:BEFORE -After $env:GITHUB_SHA
+          if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            if ($env:BUMP_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Enter the full bump commit SHA.' }
+            git merge-base --is-ancestor $env:BUMP_SHA $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw 'The bump commit is not an ancestor of main.' }
+            $parent = git rev-parse "${env:BUMP_SHA}^1"
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the parent of the bump commit.' }
+            $version = ./scripts/Get-ReleaseVersion.ps1 -Before $parent -After $env:BUMP_SHA
+          } elseif ($env:EVENT_NAME -eq 'push') {
+            $version = ./scripts/Get-ReleaseVersion.ps1 -Before $env:BEFORE -After $env:GITHUB_SHA
+          }
           if ($version) { "version=$version" >> $env:GITHUB_OUTPUT }
 
   release:
     needs: test
-    if: github.event_name == 'push' && needs.test.outputs.version != ''
+    if: github.ref == 'refs/heads/main' && needs.test.outputs.version != ''
     concurrency:
       group: release-${{ needs.test.outputs.version }}
     runs-on: windows-latest

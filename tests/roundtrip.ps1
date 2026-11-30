@@ -103,3 +103,6 @@ finally {
         Remove-Item -LiteralPath $resolved -Recurse -Force
     }
 }
+
+# Expected CLI failures are consumed above; report a successful test run to the caller.
+exit 0
