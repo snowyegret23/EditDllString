@@ -1,3 +1,5 @@
+[한국어](README_ko.md) | **English**
+
 # EditDllString
 
 Export string literals from managed .NET DLLs, translate them in CSV, then write a separate DLL. Supports Unity Mono assemblies such as `Assembly-CSharp.dll`, not native or IL2CPP binaries.
