@@ -12,3 +12,9 @@ Without `--config` the tool looks for `config.ini` next to the executable. From 
 `Location` identifies a specific string instruction, including in overloaded methods and nested types. Older four-column CSVs still work when each translated row matches exactly one instruction. Re-export if a row is ambiguous or if a game update changes the original. No DLL is written when no text changes. Import does not rewrite strong-named, mixed-mode, or multi-module assemblies.
 
 Run the CLI round-trip tests with `dotnet restore` followed by `pwsh -File tests/roundtrip.ps1`.
+
+Use `--han-only` with export to keep only strings containing Han characters, including Japanese kanji. Before replacing a DLL, run `EditDllString -i --config config.ini --check` to validate the CSV without writing an output file.
+
+## Releases
+
+The Windows x64 ZIP includes a self-contained executable and an example INI file. Extract it before running. To publish a new release, increase `<Version>` in `EditDllString.csproj` and merge to `main`. Pushes without a version increase run tests only.

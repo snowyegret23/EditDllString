@@ -25,6 +25,7 @@ public static class Strings
     public static string[] Two() => new[] { "Repeat", "Repeat" };
     public static class Nested
     {
+        public static string Han() => "A\U00020000";
         public static string Quote() => "first, \"quoted\"\nsecond";
     }
 }
@@ -43,15 +44,26 @@ public static class Strings
     Config 'build/Fixture.dll' 'strings.csv' 'translated.dll'
     Run 0 @($tool, '-e', '--config', $config)
     $rows = @(Import-Csv $csv)
-    Check ($rows.Count -eq 5) 'Nested string missing.'
-    Check (@($rows.Location | Sort-Object -Unique).Count -eq 5) 'Locations not unique.'
+    Check ($rows.Count -eq 6) 'Nested string missing.'
+    Check (@($rows.Location | Sort-Object -Unique).Count -eq 6) 'Locations not unique.'
     Check ($rows[-1].Text -ceq "first, `"quoted`"`nsecond") 'Quoted multiline string not preserved.'
     Run 0 @($tool, '-i', '--config', $config)
     Check (!(Test-Path $output)) 'No-op import wrote a DLL.'
-    $translations = @('하나', '둘', '첫 번째', '두 번째', "쉼표, `"인용`"`n改行")
+    Config 'build/Fixture.dll' 'han.csv' 'unused.dll'
+    Run 0 @($tool, '-e', '--han-only', '--config', $config)
+    $han = @(Import-Csv (Join-Path $dir 'han.csv'))
+    Check ($han.Count -eq 1 -and $han[0].MethodName -eq 'Han') 'Han-only export missed a supplementary character or kept Latin text.'
+    Check ($han[0].Location -ceq ($rows | Where-Object MethodName -eq 'Han').Location) 'Filtered export changed the instruction location.'
+    Config 'build/Fixture.dll' 'strings.csv' 'translated.dll'
+    $translations = @('하나', '둘', '첫 번째', '두 번째', '한자', "쉼표, `"인용`"`n改行")
     for ($i = 0; $i -lt $rows.Count; $i++) { $rows[$i].NewText = $translations[$i] }
     [array]::Reverse($rows)
     $rows | Export-Csv $csv -NoTypeInformation -Encoding utf8
+    Set-Content $config @('[Paths]', 'TARGET_DLL = build/Fixture.dll', 'CSV_FILE = strings.csv')
+    Run 0 @($tool, '-i', '--check', '--config', $config)
+    Check (!(Test-Path $output)) 'Dry run wrote an output DLL.'
+    Run 2 @($tool, '-e', '--check', '--config', $config)
+    Config 'build/Fixture.dll' 'strings.csv' 'translated.dll'
     Run 0 @($tool, '-i', '--config', $config)
     Check ((Get-FileHash $source).Hash -eq $original) 'Original DLL was modified.'
     $hash = (Get-FileHash $output).Hash
@@ -66,6 +78,7 @@ public static class Strings
     $rows[0].Text = 'stale'
     $rows | Export-Csv $csv -NoTypeInformation -Encoding utf8
     Run 1 @($tool, '-i', '--config', $config)
+    Run 1 @($tool, '-i', '--check', '--config', $config)
     Check ((Get-FileHash $output).Hash -eq $hash) 'Invalid import changed output.'
     Set-Content $csv @('ClassName,MethodName,Text,NewText,Location', 'Strings,One,Repeat,"unterminated')
     Run 1 @($tool, '-i', '--config', $config)

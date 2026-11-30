@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Globalization;
 using System.Text;
 using CsvHelper;
@@ -57,7 +58,19 @@ internal static class Program
         }
     }
 
-    private static void Export(ModuleDefinition module, string path)
+    private static bool ContainsHan(string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (rune.Value is >= 0x3400 and <= 0x4DBF or >= 0x4E00 and <= 0x9FFF
+                or >= 0xF900 and <= 0xFAFF or >= 0x20000 and <= 0x2EE5F
+                or >= 0x2F800 and <= 0x2FA1F or >= 0x30000 and <= 0x3347F)
+                return true;
+        }
+        return false;
+    }
+
+    private static void Export(ModuleDefinition module, string path, bool hanOnly)
     {
         var count = 0;
         WriteSafely(path, temporary =>
@@ -69,6 +82,8 @@ internal static class Program
             csv.EndRecord();
             foreach (var literal in GetLiterals(module))
             {
+                if (hanOnly && !ContainsHan(literal.Text))
+                    continue;
                 csv.WriteField(literal.ClassName);
                 csv.WriteField(literal.MethodName);
                 csv.WriteField(literal.Text);
@@ -81,7 +96,7 @@ internal static class Program
         Console.WriteLine($"Exported {count} strings to {path}");
     }
 
-    private static int Import(ModuleDefinition module, string path)
+    private static Dictionary<Instruction, string> ReadChanges(ModuleDefinition module, string path)
     {
         using var reader = new StreamReader(path, new UTF8Encoding(false, true));
         using var csv = CsvReader.Create(reader, new CsvReaderOptions
@@ -126,9 +141,7 @@ internal static class Program
             changes[instruction] = newText;
         }
 
-        foreach (var (instruction, newText) in changes)
-            instruction.Operand = newText;
-        return changes.Count;
+        return changes;
     }
 
     private static void Distinct(string a, string b)
@@ -139,25 +152,62 @@ internal static class Program
 
     private static int Main(string[] args)
     {
-        const string usage = "Usage: EditDllString <-e|-i> [--config <config.ini>]";
-        if (args.Length == 1 && args[0] is "-h" or "--help")
+        const string usage = """
+            Usage:
+              EditDllString -e [--config <config.ini>] [--han-only]
+              EditDllString -i [--config <config.ini>] [--check]
+              EditDllString --version
+
+              --han-only  Export only strings containing Chinese characters or kanji.
+              --check     Validate the CSV against the DLL without saving a file.
+            """;
+        if (args is ["-h" or "--help"])
         {
             Console.WriteLine(usage);
             return 0;
         }
-
-        var mode = args.FirstOrDefault()?.ToLowerInvariant();
-        var export = mode is "-e" or "-export" or "--export";
-        if ((!export && mode is not ("-i" or "-import" or "--import")) ||
-            (args.Length != 1 && (args.Length != 3 || args[1] != "--config")))
+        if (args is ["--version"])
+        {
+            var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
+                .InformationalVersion.Split('+')[0];
+            Console.WriteLine(version);
+            return 0;
+        }
+        int InvalidArguments()
         {
             Console.Error.WriteLine(usage);
             return 2;
         }
 
+        var mode = args.FirstOrDefault()?.ToLowerInvariant();
+        var export = mode is "-e" or "-export" or "--export";
+        if (!export && mode is not ("-i" or "-import" or "--import"))
+            return InvalidArguments();
+        string? configArgument = null;
+        var hanOnly = false;
+        var check = false;
+        for (var i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--config" when configArgument is null && i + 1 < args.Length &&
+                                     !string.IsNullOrWhiteSpace(args[i + 1]) && !args[i + 1].StartsWith("--", StringComparison.Ordinal):
+                    configArgument = args[++i];
+                    break;
+                case "--han-only" when export && !hanOnly:
+                    hanOnly = true;
+                    break;
+                case "--check" when !export && !check:
+                    check = true;
+                    break;
+                default:
+                    return InvalidArguments();
+            }
+        }
+
         try
         {
-            var config = Path.GetFullPath(args.Length == 3 ? args[2] : Path.Combine(AppContext.BaseDirectory, "config.ini"));
+            var config = Path.GetFullPath(configArgument ?? Path.Combine(AppContext.BaseDirectory, "config.ini"));
             var configDirectory = Path.GetDirectoryName(config)!;
             var paths = new FileIniDataParser().ReadFile(config)["Paths"];
             string? ConfigPath(string key, bool optional = false)
@@ -174,7 +224,7 @@ internal static class Program
             var csv = ConfigPath("CSV_FILE")!;
             Distinct(target, csv);
             Distinct(config, csv);
-            var output = export ? null : ConfigPath("EDITED_DLL");
+            var output = export || check ? null : ConfigPath("EDITED_DLL");
             if (output is not null)
             {
                 Distinct(target, output);
@@ -191,11 +241,12 @@ internal static class Program
 
             if (export)
             {
-                Export(assembly.MainModule, csv);
+                Export(assembly.MainModule, csv, hanOnly);
             }
             else
             {
-                var changed = Import(assembly.MainModule, csv);
+                var changes = ReadChanges(assembly.MainModule, csv);
+                var changed = changes.Count;
                 if (changed == 0)
                 {
                     Console.WriteLine("No translations applied; no DLL was written.");
@@ -205,6 +256,13 @@ internal static class Program
                     throw new InvalidDataException("This assembly has a strong name; writing it without re-signing is not supported.");
                 if (!assembly.MainModule.Attributes.HasFlag(ModuleAttributes.ILOnly) || assembly.Modules.Count != 1)
                     throw new InvalidDataException("Import supports managed, IL-only, single-module assemblies.");
+                if (check)
+                {
+                    Console.WriteLine($"Validated {changed} translations; no DLL was written.");
+                    return 0;
+                }
+                foreach (var (instruction, newText) in changes)
+                    instruction.Operand = newText;
                 WriteSafely(output!, temporary => assembly.Write(temporary));
                 Console.WriteLine($"Applied {changed} translations to {output}");
             }
