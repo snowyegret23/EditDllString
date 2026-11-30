@@ -1,0 +1,66 @@
+name: Build and release
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5.3.0
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet restore
+      - run: ./tests/roundtrip.ps1
+      - id: bump
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          $version = ./scripts/Get-ReleaseVersion.ps1 -Before $env:BEFORE -After $env:GITHUB_SHA
+          if ($version) { "version=$version" >> $env:GITHUB_OUTPUT }
+
+  release:
+    needs: test
+    if: github.event_name == 'push' && needs.test.outputs.version != ''
+    concurrency:
+      group: release-${{ needs.test.outputs.version }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5.3.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Build and smoke-test Windows ZIP
+        run: ./scripts/New-ReleasePackage.ps1 -Version $env:VERSION -OutputDirectory $env:RUNNER_TEMP
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = "v$env:VERSION"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists."
+            exit 0
+          }
+          $zip = Join-Path $env:RUNNER_TEMP "EditDllString-$tag-win-x64.zip"
+          gh release create $tag $zip "$zip.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "EditDllString $tag" --generate-notes
+          exit $LASTEXITCODE
