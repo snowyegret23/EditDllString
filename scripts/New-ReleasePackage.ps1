@@ -14,10 +14,31 @@ try {
 
     $exe = Join-Path $stage 'EditDllString.exe'
     $zip = Join-Path $output "EditDllString-v$Version-win-x64.zip"
-    $files = @($exe) + @('README.md', 'LICENSE' | ForEach-Object { Join-Path $repo $_ })
+    $licenses = Join-Path $stage 'licenses'
+    Copy-Item -LiteralPath (Join-Path $repo 'licenses') -Destination $licenses -Recurse
+    # Use the license and notices from the actual runtime pack selected by restore.
+    $assets = Get-Content -LiteralPath (Join-Path $repo 'obj/project.assets.json') -Raw | ConvertFrom-Json -AsHashtable
+    $runtimePack = 'Microsoft.NETCore.App.Runtime.win-x64'
+    $runtime = $assets.project.frameworks.Values.downloadDependencies |
+        Where-Object { $_.name -eq $runtimePack } | Select-Object -First 1
+    if ($runtime.version -notmatch '^\[([^,]+),\s*\1\]$') { throw 'Could not determine the bundled .NET runtime version.' }
+    $relativePack = Join-Path $runtimePack.ToLowerInvariant() $Matches[1]
+    $packRoot = $assets.packageFolders.Keys | ForEach-Object { Join-Path $_ $relativePack } |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_ 'LICENSE.TXT') } | Select-Object -First 1
+    if (!$packRoot) { throw 'Could not find the license for the bundled .NET runtime.' }
+    Copy-Item -LiteralPath (Join-Path $packRoot 'LICENSE.TXT') -Destination (Join-Path $licenses 'dotnet-LICENSE.txt')
+    Copy-Item -LiteralPath (Join-Path $packRoot 'THIRD-PARTY-NOTICES.TXT') -Destination (Join-Path $licenses 'dotnet-THIRD-PARTY-NOTICES.txt')
+    $sourceNote = Join-Path $stage 'SOURCE.txt'
+    "Corresponding source: https://github.com/snowyegret23/EditDllString/tree/v$Version" |
+        Set-Content -LiteralPath $sourceNote -Encoding utf8
+    $files = @($exe, $licenses, $sourceNote) + @('README.md', 'README_ko.md', 'LICENSE' | ForEach-Object { Join-Path $repo $_ })
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
     $smoke = Join-Path $stage 'smoke'
     Expand-Archive -LiteralPath $zip -DestinationPath $smoke
+    foreach ($required in 'LICENSE', 'README_ko.md', 'SOURCE.txt', 'licenses/CsvHelper.txt', 'licenses/Mono.Cecil.txt',
+        'licenses/dotnet-LICENSE.txt', 'licenses/dotnet-THIRD-PARTY-NOTICES.txt') {
+        if (!(Test-Path -LiteralPath (Join-Path $smoke $required) -PathType Leaf)) { throw "Missing from ZIP: $required" }
+    }
     $actual = & (Join-Path $smoke 'EditDllString.exe') --version
     if ($LASTEXITCODE -ne 0 -or $actual -cne $Version) { throw "Expected packaged version $Version, got $actual." }
     $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()

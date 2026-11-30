@@ -1,4 +1,4 @@
-[한국어](README_ko.md) | **English**
+**English** | [한국어](README_ko.md)
 
 # EditDllString
 
@@ -30,3 +30,9 @@ Choose at most one export filter:
 - `--korean`: Hangul syllables or jamo.
 
 Import does not support strong-named, mixed-mode, or multi-module assemblies.
+
+## Disclaimer
+
+This project is not sponsored by or affiliated with Unity Technologies or its affiliates. Unity is a trademark or registered trademark of Unity Technologies or its affiliates in the U.S. and elsewhere.
+
+The software is provided as is, without warranty. To the extent permitted by applicable law, you use it at your own risk and are responsible for how you use it and the resulting outcomes.
