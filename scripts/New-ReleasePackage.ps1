@@ -22,7 +22,8 @@ try {
     $runtime = $assets.project.frameworks.Values.downloadDependencies |
         Where-Object { $_.name -eq $runtimePack } | Select-Object -First 1
     if ($runtime.version -notmatch '^\[([^,]+),\s*\1\]$') { throw 'Could not determine the bundled .NET runtime version.' }
-    $relativePack = Join-Path $runtimePack.ToLowerInvariant() $Matches[1]
+    $runtimeVersion = $Matches[1]
+    $relativePack = Join-Path $runtimePack.ToLowerInvariant() $runtimeVersion
     $packRoot = $assets.packageFolders.Keys | ForEach-Object { Join-Path $_ $relativePack } |
         Where-Object { Test-Path -LiteralPath (Join-Path $_ 'LICENSE.TXT') } | Select-Object -First 1
     if (!$packRoot) { throw 'Could not find the license for the bundled .NET runtime.' }
@@ -35,12 +36,47 @@ try {
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
     $smoke = Join-Path $stage 'smoke'
     Expand-Archive -LiteralPath $zip -DestinationPath $smoke
-    foreach ($required in 'LICENSE', 'README_ko.md', 'SOURCE.txt', 'licenses/CsvHelper.txt', 'licenses/Mono.Cecil.txt',
+    foreach ($required in 'LICENSE', 'README.md', 'README_ko.md', 'SOURCE.txt', 'licenses/CsvHelper.txt', 'licenses/Mono.Cecil.txt',
         'licenses/dotnet-LICENSE.txt', 'licenses/dotnet-THIRD-PARTY-NOTICES.txt') {
         if (!(Test-Path -LiteralPath (Join-Path $smoke $required) -PathType Leaf)) { throw "Missing from ZIP: $required" }
     }
-    $actual = & (Join-Path $smoke 'EditDllString.exe') --version
-    if ($LASTEXITCODE -ne 0 -or $actual -cne $Version) { throw "Expected packaged version $Version, got $actual." }
+    $smokeExe = Join-Path $smoke 'EditDllString.exe'
+    $trace = Join-Path $stage 'host-trace.txt'
+    $startup = @{
+        DOTNET_ROOT = Join-Path $stage 'missing-runtime'
+        DOTNET_MULTILEVEL_LOOKUP = '0'
+        COREHOST_TRACE = '1'
+        COREHOST_TRACEFILE = $trace
+        DOTNET_HOST_TRACE = '1'
+        DOTNET_HOST_TRACEFILE = $trace
+    }
+    $startup.DOTNET_ROOT_X64 = $startup.DOTNET_ROOT
+    $previous = @{}
+    foreach ($name in $startup.Keys) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    }
+    try {
+        foreach ($name in $startup.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $startup[$name], 'Process')
+        }
+        $actual = & $smokeExe --version
+        if ($LASTEXITCODE -ne 0 -or $actual -cne $Version) { throw "Expected packaged version $Version, got $actual." }
+    }
+    finally {
+        foreach ($name in $startup.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+        }
+    }
+
+    # Windows single-file apps can use internal hostpolicy without extracting a CoreCLR DLL.
+    $traceText = Get-Content -LiteralPath $trace -Raw
+    if (!$traceText.Contains('Executing as a self-contained app') -or
+        !$traceText.Contains("runtimepack.$runtimePack/$runtimeVersion")) {
+        throw "The packaged executable did not report a self-contained .NET $runtimeVersion startup."
+    }
+    Write-Output "Packaged self-contained .NET runtime: $runtimeVersion"
+    & (Join-Path $repo 'tests/roundtrip.ps1') -DotNet $DotNet -PackagedExe $smokeExe
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged Windows round-trip failed.' }
     $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     "$sha  $([IO.Path]::GetFileName($zip))" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
 }
