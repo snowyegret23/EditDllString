@@ -26,9 +26,20 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
+      - run: dotnet --info
       - run: dotnet restore
       - run: ./tests/roundtrip.ps1
+      - name: Build and validate Windows ZIP without publishing
+        if: github.event_name == 'pull_request'
+        run: |
+          $version = (dotnet msbuild EditDllString.csproj -nologo -getProperty:Version).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Could not determine package version.' }
+          ./scripts/New-ReleasePackage.ps1 -Version $version -OutputDirectory $env:RUNNER_TEMP
+          $zip = Join-Path $env:RUNNER_TEMP "EditDllString-v$version-win-x64.zip"
+          $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Trim()
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -cne "$actual  $([IO.Path]::GetFileName($zip))") { throw 'Package checksum mismatch.' }
       - id: bump
         if: github.ref == 'refs/heads/main'
         env:
@@ -64,7 +75,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
       - name: Build and smoke-test Windows ZIP
         run: ./scripts/New-ReleasePackage.ps1 -Version $env:VERSION -OutputDirectory $env:RUNNER_TEMP
       - name: Publish release

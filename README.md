@@ -6,7 +6,9 @@ Export string literals from managed .NET DLLs, translate them in CSV, then write
 
 ## Usage
 
-Download and extract the [Windows x64 ZIP](https://github.com/snowyegret23/EditDllString/releases/latest).
+Download and extract the [Windows x64 ZIP](https://github.com/snowyegret23/EditDllString/releases/latest). It includes the runtime.
+
+Building from source requires the .NET 10 SDK. Running `dotnet EditDllString.dll` requires the .NET 10 runtime.
 
 ```powershell
 .\EditDllString.exe -e --input Assembly-CSharp.dll --csv strings.csv
