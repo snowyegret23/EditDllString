@@ -38,7 +38,7 @@ function Check($Condition, $Message) {
 }
 try {
     $fixture = Join-Path $dir 'Fixture.csproj'
-    Set-Content $fixture '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>'
+    Set-Content $fixture '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>'
     Set-Content (Join-Path $dir 'Fixture.cs') @'
 namespace Sample;
 public static class Strings
@@ -64,8 +64,12 @@ public static class Strings
 '@
     Run-DotNet 0 @('build', $fixture, '-c', 'Release', '-o', (Join-Path $dir 'build'))
     if (!$PackagedExe) {
-        Run-DotNet 0 @('build', (Join-Path $repo 'EditDllString.csproj'), '-c', 'Release', '--no-restore')
-        $tool = Join-Path $repo 'bin/Release/net8.0/EditDllString.dll'
+        $toolDir = Join-Path $dir 'tool'
+        Run-DotNet 0 @('build', (Join-Path $repo 'EditDllString.csproj'), '-c', 'Release', '--no-restore', '-o', $toolDir)
+        $tool = Join-Path $toolDir 'EditDllString.dll'
+        $config = (Get-Content -LiteralPath (Join-Path $toolDir 'EditDllString.runtimeconfig.json') -Raw | ConvertFrom-Json).runtimeOptions
+        Check ($config.tfm -ceq 'net10.0' -and $config.framework.name -ceq 'Microsoft.NETCore.App' -and
+            $config.framework.version -match '^10\.0\.\d+$') 'Expected a framework-dependent .NET 10.0 build.'
     }
     $csv = Join-Path $dir 'strings with spaces.csv'
     $output = Join-Path $dir 'translated.dll'

@@ -23,6 +23,7 @@ try {
         Where-Object { $_.name -eq $runtimePack } | Select-Object -First 1
     if ($runtime.version -notmatch '^\[([^,]+),\s*\1\]$') { throw 'Could not determine the bundled .NET runtime version.' }
     $runtimeVersion = $Matches[1]
+    if ($runtimeVersion -notmatch '^10\.0\.\d+$') { throw "Expected a .NET 10.0 runtime pack, got $runtimeVersion." }
     $relativePack = Join-Path $runtimePack.ToLowerInvariant() $runtimeVersion
     $packRoot = $assets.packageFolders.Keys | ForEach-Object { Join-Path $_ $relativePack } |
         Where-Object { Test-Path -LiteralPath (Join-Path $_ 'LICENSE.TXT') } | Select-Object -First 1
@@ -45,8 +46,6 @@ try {
     $startup = @{
         DOTNET_ROOT = Join-Path $stage 'missing-runtime'
         DOTNET_MULTILEVEL_LOOKUP = '0'
-        COREHOST_TRACE = '1'
-        COREHOST_TRACEFILE = $trace
         DOTNET_HOST_TRACE = '1'
         DOTNET_HOST_TRACEFILE = $trace
     }

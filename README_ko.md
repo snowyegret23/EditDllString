@@ -6,7 +6,9 @@
 
 ## 사용법
 
-[Windows x64 ZIP](https://github.com/snowyegret23/EditDllString/releases/latest)을 내려받아 압축을 풉니다.
+[Windows x64 ZIP](https://github.com/snowyegret23/EditDllString/releases/latest)을 내려받아 압축을 풉니다. ZIP에는 실행에 필요한 런타임이 포함되어 있습니다.
+
+소스에서 빌드하려면 .NET 10 SDK가 필요합니다. `dotnet EditDllString.dll`로 실행하려면 .NET 10 런타임이 필요합니다.
 
 ```powershell
 .\EditDllString.exe -e --input Assembly-CSharp.dll --csv strings.csv
